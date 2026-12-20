@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -144,5 +145,52 @@ func TestBuildRejectsBadInput(t *testing.T) {
 	empty, err := Build(good, signer)
 	if err != nil || len(empty.Entries) != 0 {
 		t.Fatalf("empty snapshot: %+v, %v", empty, err)
+	}
+}
+
+func TestSnapshotAtomicWrite(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	// Write a valid snapshot body first so a concurrent reader has something
+	// to read before we start the atomic write.
+	validBody := []byte(`{"format_version":1,"network":"public","version":1,"generated_at":"2026-01-01T00:00:00Z","ruleset_version":"2026.10.1","key_id":"test","entries":[]}`)
+	if err := writeAtomic(dir, "snapshot-public-1.json", validBody); err != nil {
+		t.Fatal(err)
+	}
+	// Now launch a writer that overwrites the file atomically, while the
+	// main goroutine repeatedly reads the file and validates it is
+	// well-formed JSON. The reader must never observe a truncated file.
+	var readErr error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 50; i++ {
+			b, err := os.ReadFile(filepath.Join(dir, "snapshot-public-1.json"))
+			if err != nil {
+				readErr = err
+				return
+			}
+			var s struct{}
+			if err := json.Unmarshal(b, &s); err != nil {
+				readErr = err
+				return
+			}
+			// Small yield so the writer gets a chance to run
+			runtime.Gosched()
+		}
+	}()
+	// Writer overwrites the file atomically
+	newBody := []byte(`{"format_version":1,"network":"public","version":2,"generated_at":"2026-01-02T00:00:00Z","ruleset_version":"2026.10.1","key_id":"test","entries":[]}`)
+	if err := writeAtomic(dir, "snapshot-public-1.json", newBody); err != nil {
+		t.Fatal(err)
+	}
+	// Wait for the reader goroutine to finish
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("reader goroutine did not finish")
+	}
+	if readErr != nil {
+		t.Fatalf("reader observed an error: %v", readErr)
 	}
 }
