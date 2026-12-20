@@ -55,6 +55,17 @@ func TestCallRejectsHostileResponses(t *testing.T) {
 	}
 }
 
+func TestRunAcceptsTestnet(t *testing.T) {
+	c, friendbot := fakeRPC(t, `{"jsonrpc":"2.0","id":1,"result":{"passphrase":"`+network.TestNetworkPassphrase+`"}}`)
+	_, err := run(context.Background(), c, "USDC", "example.com", defaultReferenceIssuer)
+	if err != nil {
+		t.Fatalf("testnet passphrase should be accepted, got: %v", err)
+	}
+	if friendbot.Load() != 0 {
+		t.Fatal("funded accounts before checking the network")
+	}
+}
+
 func TestChangeTrustRejectsBadAssets(t *testing.T) {
 	for _, code := range []string{"", "THIRTEENCHARS", "US DC"} {
 		if _, err := changeTrust(code, defaultReferenceIssuer); err == nil {
