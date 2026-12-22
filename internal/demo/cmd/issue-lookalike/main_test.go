@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -18,6 +19,13 @@ func fakeRPC(t *testing.T, body string) (*client, *atomic.Int32) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			friendbot.Add(1)
+			return
+		}
+		var req struct {
+			Method string `json:"method"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err == nil && req.Method != "getNetwork" {
+			w.Write([]byte(`{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"not stubbed"}}`)) //nolint:errcheck // test server
 			return
 		}
 		w.Write([]byte(body)) //nolint:errcheck // test server
@@ -58,11 +66,13 @@ func TestCallRejectsHostileResponses(t *testing.T) {
 func TestRunAcceptsTestnet(t *testing.T) {
 	c, friendbot := fakeRPC(t, `{"jsonrpc":"2.0","id":1,"result":{"passphrase":"`+network.TestNetworkPassphrase+`"}}`)
 	_, err := run(context.Background(), c, "USDC", "example.com", defaultReferenceIssuer)
-	if err != nil {
+	// The stubbed RPC only answers getNetwork, so run proceeds past the
+	// network check, funds the accounts and fails at the next RPC call.
+	if err == nil || strings.Contains(err.Error(), "testnet only") {
 		t.Fatalf("testnet passphrase should be accepted, got: %v", err)
 	}
-	if friendbot.Load() != 0 {
-		t.Fatal("funded accounts before checking the network")
+	if friendbot.Load() == 0 {
+		t.Fatal("refused testnet before funding accounts")
 	}
 }
 
