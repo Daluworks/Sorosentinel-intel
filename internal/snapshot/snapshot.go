@@ -10,8 +10,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -180,45 +178,6 @@ func Payload(s Snapshot) ([]byte, error) {
 		prev = e
 	}
 	return b.Bytes(), nil
-}
-
-// writeAtomic writes dir/name via a synced temporary file and a rename, so a
-// reader sees either the old file or the complete new one. It is a subset of
-// the same function in internal/pipeline/publish.go kept here so that tests
-// in the snapshot package can verify atomic write correctness without
-// depending on the pipeline package.
-func writeAtomic(dir, name string, body []byte) (err error) {
-	tmp, err := os.CreateTemp(dir, "."+name+".tmp-*")
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err != nil {
-			tmp.Close()
-			os.Remove(tmp.Name())
-		}
-	}()
-	if _, err = tmp.Write(body); err != nil {
-		return err
-	}
-	if err = tmp.Chmod(0o644); err != nil {
-		return err
-	}
-	if err = tmp.Sync(); err != nil {
-		return err
-	}
-	if err = tmp.Close(); err != nil {
-		return err
-	}
-	if err = os.Rename(tmp.Name(), filepath.Join(dir, name)); err != nil {
-		return err
-	}
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	return d.Sync()
 }
 
 // Verify checks a snapshot's structure and signature against a pinned public key.
